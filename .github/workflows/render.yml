@@ -1,0 +1,37 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      width: {description: "render width (540 draft, 1080 full)", default: "540"}
+      samples: {description: "Cycles samples", default: "40"}
+jobs:
+  frames:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y blender
+      - run: |
+          S=$(( ${{ matrix.chunk }} * 30 ))
+          blender -b --python-exit-code 1 -P film.py -- --frames $S-$(( S + 29 )) --width ${{ inputs.width }} --samples ${{ inputs.samples }} > log.txt || { tail -50 log.txt; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: {name: "frames-${{ matrix.chunk }}", path: frames, retention-days: 5}
+  video:
+    needs: frames
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: frames, pattern: "frames-*", merge-multiple: true}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: |
+          test $(ls frames/*.png | wc -l) -eq 900
+          ffmpeg -framerate 15 -i frames/%04d.png -i audio/voice.mp3 -i audio/fx.wav \
+            -filter_complex "[0:v]hqdn3d=3:2:4:4,scale=1080:1920:flags=lanczos,fps=30[v];[1:a]apad[a1];[a1][2:a]amix=inputs=2:duration=shortest:normalize=0,loudnorm=I=-14:TP=-1.5,aresample=48000[a]" \
+            -map "[v]" -map "[a]" -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -t 60 pdf_story.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: pdf_story, path: pdf_story.mp4}
